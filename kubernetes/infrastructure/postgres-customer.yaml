@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customerdb
+  namespace: distributed-bank
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: customerdb
+  template:
+    metadata:
+      labels:
+        app: customerdb
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16
+        ports:
+        - containerPort: 5432
+        env:
+        - name: POSTGRES_DB
+          value: CustomerDb
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-db
+              key: postgres-user
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-db
+              key: postgres-password
+        volumeMounts:
+        - name: customer-data
+          mountPath: /var/lib/postgresql/data
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: customer-data
+        persistentVolumeClaim:
+          claimName: customer-postgres-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: customerdb
+  namespace: distributed-bank
+spec:
+  type: ClusterIP
+  selector:
+    app: customerdb
+  ports:
+  - port: 5432
+    targetPort: 5432

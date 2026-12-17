@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-grpc
+  namespace: distributed-bank
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: customer-grpc
+  template:
+    metadata:
+      labels:
+        app: customer-grpc
+    spec:
+      restartPolicy: Always
+      containers:
+      - name: customer-grpc
+        image: DOCKERHUB_USERNAME/distributed-bank-customer-grpc:latest
+        imagePullPolicy: Always
+        ports:
+        - name: grpc
+          containerPort: 8080
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          value: Production
+        - name: ASPNETCORE_HTTP_PORTS
+          value: "8080"
+        - name: DatabaseSettings__ConnectionString
+          value: "Server=customerdb;Port=5432;Database=CustomerDb;User Id=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-db
+              key: postgres-user
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-db
+              key: postgres-password
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi

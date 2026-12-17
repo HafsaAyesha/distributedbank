@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: transaction-api
+  namespace: distributed-bank
+spec:
+  type: ClusterIP
+  selector:
+    app: transaction-api
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080

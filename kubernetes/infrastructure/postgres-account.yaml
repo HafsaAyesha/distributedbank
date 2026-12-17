@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: accountdb
+  namespace: distributed-bank
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: accountdb
+  template:
+    metadata:
+      labels:
+        app: accountdb
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16
+        ports:
+        - containerPort: 5432
+        env:
+        - name: POSTGRES_DB
+          value: AccountDb
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-db
+              key: postgres-user
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-db
+              key: postgres-password
+        volumeMounts:
+        - name: account-data
+          mountPath: /var/lib/postgresql/data
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: account-data
+        persistentVolumeClaim:
+          claimName: account-postgres-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: accountdb
+  namespace: distributed-bank
+spec:
+  type: ClusterIP
+  selector:
+    app: accountdb
+  ports:
+  - port: 5432
+    targetPort: 5432

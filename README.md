@@ -58,3 +58,60 @@ You can see the overall diagram below here;
 - Containerization of microservices
 - Containerization of databases
 - Override environment variables
+
+## DevOps Implementation
+
+The repository includes Docker Compose, Jenkins, Selenium, Kubernetes, Locust, Prometheus, Grafana, and recovery/rolling-update automation.
+
+- [Jenkins setup](docs/JENKINS_SETUP.md)
+- [Kubernetes setup](docs/KUBERNETES_SETUP.md)
+- [Monitoring setup](docs/MONITORING_SETUP.md)
+- [Performance evaluation plan](docs/PERFORMANCE_EVALUATION.md)
+- [Locust workload](load-testing/README.md)
+- [Functional Selenium tests](functional-tests/README.md)
+- [Monitoring resources](monitoring/README.md)
+
+### Docker-based .NET build and test
+
+No native `dotnet` installation is required. The project uses the Microsoft .NET 8 SDK container on Intel macOS.
+
+```bash
+scripts/dotnet-build.sh
+```
+
+The script runs `dotnet restore`, a Release build, and all unit tests with TRX output in `TestResults/`. To run individual Docker commands:
+
+```bash
+docker run --rm --platform linux/amd64 \
+  -v "$PWD:/src" -w /src \
+  mcr.microsoft.com/dotnet/sdk:8.0 dotnet restore src/SampleBank.sln
+
+docker run --rm --platform linux/amd64 \
+  -v "$PWD:/src" -w /src \
+  mcr.microsoft.com/dotnet/sdk:8.0 dotnet build src/SampleBank.sln --configuration Release --no-restore
+
+docker run --rm --platform linux/amd64 \
+  -v "$PWD:/src" -w /src \
+  mcr.microsoft.com/dotnet/sdk:8.0 dotnet test src/SampleBank.sln --configuration Release --no-build --results-directory TestResults
+```
+
+### Local verification
+
+```bash
+docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml config
+kubectl kustomize kubernetes
+kubectl apply --dry-run=client --validate=false -k kubernetes
+kubectl kustomize monitoring
+kubectl apply --dry-run=client --validate=false -k monitoring
+python3 -m compileall -q functional-tests load-testing
+bash -n scripts/test-pod-recovery.sh scripts/test-rolling-update.sh scripts/cleanup-kubernetes.sh
+```
+
+Kubernetes, HPA scaling, monitoring, recovery, and live Selenium/Locust execution require a live Minikube or Docker Compose runtime and are not claimed successful from YAML or static validation alone.
+
+## Test coverage summary
+
+- Unit tests cover Account validation and handlers, including deposits, withdrawals, insufficient balance, missing accounts, wrong customers, and account queries.
+- Customer unit tests cover create/query handlers and validator boundaries.
+- Selenium tests cover WebStatus loading, direct service health, gateway reachability, Customer/Account/Transaction routes, and the Account-to-Customer gRPC workflow.
+- Locust tests validate response status and provide configurable normal and increased workloads.

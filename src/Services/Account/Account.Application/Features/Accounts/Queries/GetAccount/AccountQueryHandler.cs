@@ -24,7 +24,7 @@ namespace Account.Application.Features.Accounts.Queries.GetAccount
             var account = await _accountRepository.GetAsync(x => x.Id == request.AccountId && x.CustomerId == request.CustomerId);
             if (account is null)
                 throw new NotFoundException(nameof(Domain.Entities.Account), request.AccountId);
-            if (account.CustomerId != request.AccountId)
+            if (account.CustomerId != request.CustomerId)
                 throw new UnauthorizedAccessException();
             return _mapper.Map<GetAccountResponse>(account)!;
         }

@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webstatus
+  namespace: distributed-bank
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: webstatus
+  template:
+    metadata:
+      labels:
+        app: webstatus
+    spec:
+      restartPolicy: Always
+      containers:
+      - name: webstatus
+        image: DOCKERHUB_USERNAME/distributed-bank-webstatus:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          value: Production
+        - name: ASPNETCORE_HTTP_PORTS
+          value: "8080"
+        - name: HealthChecksUI__HealthChecks__0__Name
+          value: Customer API
+        - name: HealthChecksUI__HealthChecks__0__Uri
+          value: http://customer-api:8080/hc
+        - name: HealthChecksUI__HealthChecks__1__Name
+          value: Account API
+        - name: HealthChecksUI__HealthChecks__1__Uri
+          value: http://account-api:8080/hc
+        - name: HealthChecksUI__HealthChecks__2__Name
+          value: Transaction API
+        - name: HealthChecksUI__HealthChecks__2__Uri
+          value: http://transaction-api:8080/hc
+        resources:
+          requests:
+            cpu: 50m
+            memory: 96Mi
+          limits:
+            cpu: 300m
+            memory: 256Mi

@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: distributed-bank
+resources:
+- namespace.yaml
+- storage/customer-pv.yaml
+- storage/customer-pvc.yaml
+- storage/account-pv.yaml
+- storage/account-pvc.yaml
+- storage/mongodb-pv.yaml
+- storage/mongodb-pvc.yaml
+- infrastructure/postgres-customer.yaml
+- infrastructure/postgres-account.yaml
+- infrastructure/mongodb.yaml
+- infrastructure/rabbitmq.yaml
+- customer/deployment.yaml
+- customer/service.yaml
+- customer/grpc-deployment.yaml
+- customer/grpc-service.yaml
+- account/deployment.yaml
+- account/service.yaml
+- transaction/deployment.yaml
+- transaction/service.yaml
+- gateway/deployment.yaml
+- gateway/service.yaml
+- webstatus/deployment.yaml
+- webstatus/service.yaml
+- autoscaling/account-hpa.yaml
+configMapGenerator:
+- name: ocelot-kubernetes
+  files:
+  - ocelot.json=gateway/ocelot-kubernetes.json

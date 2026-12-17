@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: distributed-bank-monitoring
+data:
+  distributed-bank.json: |
+    {
+      "title": "Distributed Bank Infrastructure",
+      "schemaVersion": 39,
+      "version": 1,
+      "panels": [
+        {
+          "title": "Container CPU cores",
+          "type": "timeseries",
+          "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+          "targets": [{"expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"distributed-bank\"}[5m]))"}]
+        },
+        {
+          "title": "Container memory bytes",
+          "type": "timeseries",
+          "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+          "targets": [{"expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"distributed-bank\"})"}]
+        },
+        {
+          "title": "Running deployment replicas",
+          "type": "timeseries",
+          "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+          "targets": [{"expr": "kube_deployment_status_replicas_available{namespace=\"distributed-bank\"}"}]
+        },
+        {
+          "title": "Pod restarts",
+          "type": "timeseries",
+          "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+          "targets": [{"expr": "sum by (pod) (kube_pod_container_status_restarts_total{namespace=\"distributed-bank\"})"}]
+        },
+        {
+          "title": "Ready pods",
+          "type": "stat",
+          "gridPos": {"x": 0, "y": 16, "w": 12, "h": 6},
+          "targets": [{"expr": "sum(kube_pod_status_ready{namespace=\"distributed-bank\",condition=\"true\"})"}]
+        },
+        {
+          "title": "Unavailable deployment replicas",
+          "type": "stat",
+          "gridPos": {"x": 12, "y": 16, "w": 12, "h": 6},
+          "targets": [{"expr": "sum(kube_deployment_status_replicas_unavailable{namespace=\"distributed-bank\"})"}]
+        }
+      ]
+    }
