@@ -1,9 +1,12 @@
 
 using AutoMapper;
+using Customer.API.Controllers;
 using Customer.Application.Contracts.Persistence;
 using Customer.Application.Features.Customers.Commands.CreateCustomer;
 using Customer.Application.Features.Customers.Queries.GetCustomer;
 using Customer.Application.Mappings;
+using MediatR;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -186,5 +189,63 @@ public class CustomerUnitTests
         Assert.Equal(customer.Email, result.Email);
         Assert.Equal(customer.FirstName, result.FirstName);
         Assert.Equal(customer.LastName, result.LastName);
+    }
+
+    [Fact]
+    public async Task GetCustomer_UnknownCustomer_ReturnsNull()
+    {
+        var repository = new Mock<ICustomerRepository>();
+        repository.Setup(r => r.GetByIdAsync(It.IsAny<Guid>()))
+            .ReturnsAsync((Customer.Domain.Entities.Customer)null!);
+
+        var mapper = new MapperConfiguration(
+            cfg => cfg.AddProfile<MappingProfile>()).CreateMapper();
+
+        var handler = new CustomerQueryHandler(repository.Object, mapper);
+        var result = await handler.Handle(
+            new CustomerQuery(Guid.NewGuid()),
+            CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task GetCustomerById_ExistingCustomer_ReturnsOkWithCustomer()
+    {
+        var customerId = Guid.NewGuid();
+        var customer = new CustomerDto
+        {
+            Email = "test@example.com",
+            FirstName = "Hafsa",
+            LastName = "Ayesha"
+        };
+        var mediator = new Mock<IMediator>();
+        mediator
+            .Setup(m => m.Send(
+                It.Is<CustomerQuery>(q => q.Id == customerId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(customer);
+
+        var result = await new CustomersController(mediator.Object)
+            .GetCustomerById(customerId);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Same(customer, ok.Value);
+    }
+
+    [Fact]
+    public async Task GetCustomerById_UnknownCustomer_ReturnsNotFound()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator
+            .Setup(m => m.Send(
+                It.IsAny<CustomerQuery>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((CustomerDto)null!);
+
+        var result = await new CustomersController(mediator.Object)
+            .GetCustomerById(Guid.NewGuid());
+
+        Assert.IsType<NotFoundResult>(result);
     }
 }

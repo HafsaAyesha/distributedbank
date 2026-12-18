@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../Services/Customer/Customer.API/Customer.API.csproj" />
     <ProjectReference Include="../../Services/Customer/Customer.Application/Customer.Application.csproj" />
   </ItemGroup>
 </Project>

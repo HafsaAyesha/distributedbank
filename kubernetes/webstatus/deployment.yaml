@@ -42,6 +42,11 @@ spec:
           value: Transaction API
         - name: HealthChecksUI__HealthChecks__2__Uri
           value: http://transaction-api:8080/hc
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
         resources:
           requests:
             cpu: 50m

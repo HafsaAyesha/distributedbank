@@ -28,11 +28,16 @@ namespace Customer.API.Controllers
 
         [HttpGet("{id}")]
         [ProducesResponseType(typeof(CustomerDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]
         [ProducesDefaultResponseType]
         public async Task<ActionResult> GetCustomerById(Guid id)
         {
             var result = await _mediator.Send(new CustomerQuery(id));
+
+            if (result is null)
+                return NotFound();
+
             return Ok(result);
         }
     }

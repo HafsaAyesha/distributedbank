@@ -35,30 +35,20 @@ kubectl -n distributed-bank-monitoring create secret generic grafana-admin \
 
 ## Deploy
 
-```bash
-kubectl apply -k kubernetes
-kubectl apply -k monitoring
-kubectl get pods -n distributed-bank -w
-```
-
-Replace Docker Hub image placeholders before applying:
+The manifests contain a `DOCKERHUB_USERNAME` placeholder, so do not apply them directly. The script substitutes the username and tag, then applies everything. The images must already be published.
 
 ```bash
 export DOCKERHUB_USERNAME='<dockerhub-user>'
 export IMAGE_TAG='<published-tag>'
-kubectl -n distributed-bank set image deployment/customer-api \
-  customer-api=$DOCKERHUB_USERNAME/distributed-bank-customer-api:$IMAGE_TAG
-kubectl -n distributed-bank set image deployment/customer-grpc \
-  customer-grpc=$DOCKERHUB_USERNAME/distributed-bank-customer-grpc:$IMAGE_TAG
-kubectl -n distributed-bank set image deployment/account-api \
-  account-api=$DOCKERHUB_USERNAME/distributed-bank-account-api:$IMAGE_TAG
-kubectl -n distributed-bank set image deployment/transaction-api \
-  transaction-api=$DOCKERHUB_USERNAME/distributed-bank-transaction-api:$IMAGE_TAG
-kubectl -n distributed-bank set image deployment/ocelot-gateway \
-  ocelot-gateway=$DOCKERHUB_USERNAME/distributed-bank-gateway:$IMAGE_TAG
-kubectl -n distributed-bank set image deployment/webstatus \
-  webstatus=$DOCKERHUB_USERNAME/distributed-bank-webstatus:$IMAGE_TAG
+./scripts/deploy-kubernetes.sh --render   # optional: print without applying
+./scripts/deploy-kubernetes.sh
+kubectl apply -k monitoring
+kubectl get pods -n distributed-bank -w
 ```
+
+The `distributed-bank-db` Secret supplies the PostgreSQL credentials to both the databases and the services. Changing it does not change the password of an existing database; see [Known issues](KNOWN_ISSUES.md).
+
+Elasticsearch is not deployed here. `ElasticConfiguration__Uri` is still set because the services fail to start without a value; their logs are available through `kubectl logs`.
 
 ## Access
 

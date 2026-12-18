@@ -36,6 +36,11 @@ spec:
         volumeMounts:
         - name: customer-data
           mountPath: /var/lib/postgresql/data
+        readinessProbe:
+          exec:
+            command: ["pg_isready", "-h", "127.0.0.1"]
+          periodSeconds: 5
+          timeoutSeconds: 5
         resources:
           requests:
             cpu: 100m

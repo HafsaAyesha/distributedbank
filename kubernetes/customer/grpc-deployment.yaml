@@ -19,6 +19,18 @@ spec:
         app: customer-grpc
     spec:
       restartPolicy: Always
+      # The app gives up on migrations after about a minute, then runs without a schema.
+      initContainers:
+      - name: wait-for-customerdb
+        image: postgres:16
+        command: ["sh", "-c", "until pg_isready -h customerdb -p 5432; do sleep 2; done"]
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
       containers:
       - name: customer-grpc
         image: DOCKERHUB_USERNAME/distributed-bank-customer-grpc:latest
@@ -31,8 +43,10 @@ spec:
           value: Production
         - name: ASPNETCORE_HTTP_PORTS
           value: "8080"
-        - name: DatabaseSettings__ConnectionString
-          value: "Server=customerdb;Port=5432;Database=CustomerDb;User Id=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);"
+        # Required at startup. No Elasticsearch is deployed here, so logs only reach the console.
+        - name: ElasticConfiguration__Uri
+          value: "http://elasticsearch:9200"
+        # $(VAR) only expands variables defined earlier in this list, so these must come first.
         - name: POSTGRES_USER
           valueFrom:
             secretKeyRef:
@@ -43,6 +57,13 @@ spec:
             secretKeyRef:
               name: distributed-bank-db
               key: postgres-password
+        - name: ConnectionStrings__CustomerConnectionString
+          value: "Server=customerdb;Port=5432;Database=CustomerDb;User Id=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);"
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
         resources:
           requests:
             cpu: 100m

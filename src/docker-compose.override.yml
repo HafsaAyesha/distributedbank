@@ -1,8 +1,32 @@
-version: '3.4'
-
 x-db-env: &db-env
   POSTGRES_USER: admin
   POSTGRES_PASSWORD: admin1234
+
+# The .NET runtime images contain bash but not curl, so probe /hc through bash's /dev/tcp.
+x-hc-healthcheck: &hc-healthcheck
+  test:
+    - CMD
+    - bash
+    - -c
+    - >-
+      exec 3<>/dev/tcp/127.0.0.1/8080 &&
+      printf 'GET /hc HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 &&
+      head -n 1 <&3 | grep -q ' 200 '
+  interval: 10s
+  timeout: 10s
+  retries: 12
+  start_period: 60s
+
+# For services without /hc: only checks that the port accepts connections.
+x-tcp-healthcheck: &tcp-healthcheck
+  test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 60s
+
+# Retries are capped so a persistent error ends in a visible "Exited" container, not an endless loop.
+x-app-restart: &app-restart "on-failure:10"
 
 services:
   transactiondb:
@@ -12,6 +36,12 @@ services:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 20s
+      retries: 12
+      start_period: 60s
       
   accountdb:
     container_name: accountdb
@@ -22,7 +52,14 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data/
+      - account_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP: the temporary server used during first-time init only listens on the socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "admin", "-d", "AccountDb"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
 
   customerdb:
     container_name: customerdb
@@ -31,9 +68,16 @@ services:
       POSTGRES_DB: CustomerDb
     restart: always
     ports:
-      - "5432:5432"
+      # 5432 is commonly taken by a PostgreSQL installed on the host.
+      - "5434:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data/
+      - customer_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "admin", "-d", "CustomerDb"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
 
   rabbitmq:
     container_name: rabbitmq
@@ -41,6 +85,14 @@ services:
     ports:
         - "5672:5672"
         - "15672:15672"
+    healthcheck:
+      # "ping" succeeds before AMQP is accepting connections, so check the listener itself.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]
+      interval: 15s
+      timeout: 30s
+      retries: 10
+      # RabbitMQ has been seen taking about 4 minutes to boot while the whole stack starts.
+      start_period: 300s
 
   pgadmin:
     container_name: pgadmin
@@ -70,8 +122,9 @@ services:
     container_name: portainer
     restart: always
     ports:
-      - "8080:8000"
-      - "9000:9000"
+      # Loopback only: Portainer controls the host's Docker daemon. Its edge-agent port (8000)
+      # is not used here, and publishing it on 8080 clashed with Jenkins.
+      - "127.0.0.1:9000:9000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - portainer_data:/data
@@ -80,12 +133,17 @@ services:
     container_name: transaction.api
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - "DatabaseSettings:ConnectionString=mongodb://transactiondb:27017"
-      - "EventBusSettings:HostAddress=amqp://guest:guest@rabbitmq:5672"
-      - "ElasticConfiguration:Uri=http://elasticsearch:9200"
+      - ASPNETCORE_HTTP_PORTS=8080
+      - DatabaseSettings__ConnectionString=mongodb://transactiondb:27017
+      - EventBusSettings__HostAddress=amqp://guest:guest@rabbitmq:5672
+      - ElasticConfiguration__Uri=http://elasticsearch:9200
+    restart: *app-restart
+    healthcheck: *hc-healthcheck
     depends_on:
-      - transactiondb
-      - rabbitmq
+      transactiondb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     ports:
       - "8000:8080"
 
@@ -93,13 +151,20 @@ services:
     container_name: account.api
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - "DatabaseSettings:ConnectionString=Server=accountdb;Port=5432;Database=AccountDb;User Id=admin;Password=admin1234;"
-      - "GrpcSettings:CustomerUrl=http://customer.grpc"
-      - "EventBusSettings:HostAddress=amqp://guest:guest@rabbitmq:5672"
-      - "ElasticConfiguration:Uri=http://elasticsearch:9200"
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ConnectionStrings__AccountConnectionString=Server=accountdb;Port=5432;Database=AccountDb;User Id=admin;Password=admin1234;
+      - GrpcSettings__CustomerUrl=http://customer.grpc:8080
+      - EventBusSettings__HostAddress=amqp://guest:guest@rabbitmq:5672
+      - ElasticConfiguration__Uri=http://elasticsearch:9200
+    restart: *app-restart
+    healthcheck: *hc-healthcheck
     depends_on:
-      - accountdb
-      - rabbitmq
+      accountdb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      customer.grpc:
+        condition: service_healthy
     ports:
       - "8001:8080"
 
@@ -107,10 +172,14 @@ services:
     container_name: customer.api
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - "DatabaseSettings:ConnectionString=Server=customerdb;Port=5432;Database=CustomerDb;User Id=admin;Password=admin1234;"
-      - "ElasticConfiguration:Uri=http://elasticsearch:9200"
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ConnectionStrings__CustomerConnectionString=Server=customerdb;Port=5432;Database=CustomerDb;User Id=admin;Password=admin1234;
+      - ElasticConfiguration__Uri=http://elasticsearch:9200
+    restart: *app-restart
+    healthcheck: *hc-healthcheck
     depends_on:
-      - customerdb
+      customerdb:
+        condition: service_healthy
     ports:
       - "8002:8080"
 
@@ -118,10 +187,17 @@ services:
     container_name: customer.grpc
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - "DatabaseSettings:ConnectionString=Server=customerdb;Port=5432;Database=CustomerDb;User Id=admin;Password=admin1234;"
-      - "ElasticConfiguration:Uri=http://elasticsearch:9200"
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ConnectionStrings__CustomerConnectionString=Server=customerdb;Port=5432;Database=CustomerDb;User Id=admin;Password=admin1234;
+      - ElasticConfiguration__Uri=http://elasticsearch:9200
+    restart: *app-restart
+    healthcheck: *tcp-healthcheck
     depends_on:
-      - customerdb
+      customerdb:
+        condition: service_healthy
+      # Both services migrate and seed CustomerDb at startup; let customer.api finish first.
+      customer.api:
+        condition: service_healthy
     ports:
       - "5001:8080"
 
@@ -129,14 +205,21 @@ services:
     container_name: ocelotapigateway
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - "ElasticConfiguration:Uri=http://elasticsearch:9200"
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ElasticConfiguration__Uri=http://elasticsearch:9200
+    restart: *app-restart
+    healthcheck: *tcp-healthcheck
     depends_on:
-        - customer.api
-        - account.api
-        - transaction.api
+      customer.api:
+        condition: service_healthy
+      account.api:
+        condition: service_healthy
+      transaction.api:
+        condition: service_healthy
     ports:
       - "8010:8080"
 
+  # Log sink only. The application services run normally when it is unavailable.
   elasticsearch:
     container_name: elasticsearch
     environment:
@@ -149,8 +232,11 @@ services:
     volumes:
         - elasticsearch-data:/usr/share/elasticsearch/data   
 
+  # Optional UI for browsing the logs in Elasticsearch; nothing depends on it.
+  # Start it with: docker compose --profile kibana up -d
   kibana:
     container_name: kibana
+    profiles: ["kibana"]
     environment:        
         - ELASTICSEARCH_URL=http://elasticsearch:9200
     depends_on:
@@ -162,11 +248,14 @@ services:
     container_name: webstatus
     environment:
         - ASPNETCORE_ENVIRONMENT=Development
+        - ASPNETCORE_HTTP_PORTS=8080
         - HealthChecksUI__HealthChecks__0__Name=Customer Health Check
         - HealthChecksUI__HealthChecks__0__Uri=http://customer.api:8080/hc
         - HealthChecksUI__HealthChecks__1__Name=Account Health Check
         - HealthChecksUI__HealthChecks__1__Uri=http://account.api:8080/hc
         - HealthChecksUI__HealthChecks__2__Name=Transaction Health Check
         - HealthChecksUI__HealthChecks__2__Uri=http://transaction.api:8080/hc
+    restart: *app-restart
+    healthcheck: *tcp-healthcheck
     ports:
         - "8007:8080"

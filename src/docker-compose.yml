@@ -1,14 +1,12 @@
-version: '3.4'
-
 services:
   transactiondb:
-    image: mongo
+    image: mongo:9.0
     
   accountdb:
-    image: postgres
+    image: postgres:17
     
   customerdb:
-    image: postgres
+    image: postgres:17
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
@@ -67,6 +65,7 @@ services:
 volumes:
   mongo_data:
   portainer_data:
-  postgres_data:
+  account_postgres_data:
+  customer_postgres_data:
   pgadmin_data:
   elasticsearch-data:

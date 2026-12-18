@@ -95,10 +95,40 @@ docker run --rm --platform linux/amd64 \
   mcr.microsoft.com/dotnet/sdk:8.0 dotnet test src/SampleBank.sln --configuration Release --no-build --results-directory TestResults
 ```
 
+### Run with Docker Compose
+
+```bash
+cd src
+docker compose up -d --build --wait --wait-timeout 900
+```
+
+`--wait` returns once every service is running and healthy. The first start can take several minutes because the APIs wait for RabbitMQ and the databases.
+
+| Service | Host address |
+|---|---|
+| API Gateway | `localhost:8010` |
+| WebStatus | `localhost:8007` |
+| Transaction / Account / Customer API | `localhost:8000` / `8001` / `8002` |
+| Customer gRPC | `localhost:5001` |
+| Customer / Account PostgreSQL | `localhost:5434` / `5433` |
+| MongoDB | `localhost:27017` |
+| RabbitMQ / management UI | `localhost:5672` / `15672` |
+
+Kibana is an optional UI for browsing the logs stored in Elasticsearch. Nothing depends on it, so it starts only on request: `docker compose --profile kibana up -d`, then open `localhost:5601`.
+
+The application services retry up to ten times after a crash. One that still fails stays `Exited`; read the reason with `docker logs <container>`.
+
+After a host or Docker restart, run the `up` command again: the databases come back on their own, but the application services do not.
+
+`docker compose down` keeps the data volumes. Adding `-v` deletes them.
+
+See [Known issues](docs/KNOWN_ISSUES.md) for open application bugs.
+
 ### Local verification
 
 ```bash
 docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml config
+DOCKERHUB_USERNAME=exampleuser IMAGE_TAG=v1 ./scripts/deploy-kubernetes.sh --render
 kubectl kustomize kubernetes
 kubectl apply --dry-run=client --validate=false -k kubernetes
 kubectl kustomize monitoring

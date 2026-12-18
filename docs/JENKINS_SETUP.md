@@ -32,12 +32,16 @@ kubectl get nodes
 
 Set Jenkins parameters:
 
-- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_USERNAME`: required. Must match the username in `dockerhub-credentials`; the build fails early otherwise.
 - `MAC_MINIKUBE_HOST`
 - `MAC_MINIKUBE_USER`
 - `MAC_MINIKUBE_REPO`
-- `IMAGE_TAG`
+- `IMAGE_TAG`: used for build, push, Compose tests and Kubernetes. Use a unique tag per release.
 - `AUTO_CLEANUP=false`
+
+The deploy stage runs `scripts/deploy-kubernetes.sh` from `MAC_MINIKUBE_REPO`, so that checkout must be at the same commit Jenkins is building.
+
+The database, RabbitMQ and Grafana passwords are passed through a remote shell, a connection string and an AMQP URL. Use only letters and digits in them.
 
 ## Minikube network
 

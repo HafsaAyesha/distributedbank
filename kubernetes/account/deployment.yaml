@@ -19,6 +19,18 @@ spec:
         app: account-api
     spec:
       restartPolicy: Always
+      # The app gives up on migrations after about a minute, then runs without a schema.
+      initContainers:
+      - name: wait-for-accountdb
+        image: postgres:16
+        command: ["sh", "-c", "until pg_isready -h accountdb -p 5432; do sleep 2; done"]
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
       containers:
       - name: account-api
         image: DOCKERHUB_USERNAME/distributed-bank-account-api:latest
@@ -30,15 +42,10 @@ spec:
           value: Production
         - name: ASPNETCORE_HTTP_PORTS
           value: "8080"
-        - name: DatabaseSettings__ConnectionString
-          value: "Server=accountdb;Port=5432;Database=AccountDb;User Id=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);"
-        - name: GrpcSettings__CustomerUrl
-          value: "http://customer-grpc:8080"
-        - name: EventBusSettings__HostAddress
-          valueFrom:
-            secretKeyRef:
-              name: distributed-bank-rabbitmq
-              key: host-address
+        # Required at startup. No Elasticsearch is deployed here, so logs only reach the console.
+        - name: ElasticConfiguration__Uri
+          value: "http://elasticsearch:9200"
+        # $(VAR) only expands variables defined earlier in this list, so these must come first.
         - name: POSTGRES_USER
           valueFrom:
             secretKeyRef:
@@ -49,6 +56,15 @@ spec:
             secretKeyRef:
               name: distributed-bank-db
               key: postgres-password
+        - name: ConnectionStrings__AccountConnectionString
+          value: "Server=accountdb;Port=5432;Database=AccountDb;User Id=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);"
+        - name: GrpcSettings__CustomerUrl
+          value: "http://customer-grpc:8080"
+        - name: EventBusSettings__HostAddress
+          valueFrom:
+            secretKeyRef:
+              name: distributed-bank-rabbitmq
+              key: host-address
         readinessProbe:
           httpGet:
             path: /hc

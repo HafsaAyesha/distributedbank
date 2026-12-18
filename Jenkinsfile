@@ -2,8 +2,8 @@ pipeline {
     agent any
 
     parameters {
-        string(name: 'DOCKERHUB_USERNAME', defaultValue: '', description: 'Docker Hub username')
-        string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag')
+        string(name: 'DOCKERHUB_USERNAME', defaultValue: '', description: 'Required. Docker Hub username; must match the dockerhub-credentials login')
+        string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Tag used for build, push, Compose tests and Kubernetes. Prefer a unique tag per release')
         string(name: 'MAC_MINIKUBE_HOST', defaultValue: '', description: 'SSH-reachable macOS Minikube host')
         string(name: 'MAC_MINIKUBE_USER', defaultValue: '', description: 'macOS SSH username')
         string(name: 'MAC_MINIKUBE_REPO', defaultValue: '/Users/you/distibutedbank', description: 'Repository path on macOS')
@@ -25,6 +25,19 @@ pipeline {
     }
 
     stages {
+        stage('Validate Parameters') {
+            steps {
+                script {
+                    if (!(params.DOCKERHUB_USERNAME ==~ /[a-z0-9]+/)) {
+                        error('DOCKERHUB_USERNAME is required and must be a Docker Hub username (lowercase letters and digits).')
+                    }
+                    if (!(params.IMAGE_TAG ==~ /[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}/)) {
+                        error("IMAGE_TAG is not a valid Docker tag: '${params.IMAGE_TAG}'")
+                    }
+                }
+            }
+        }
+
         stage('Code Fetch') {
             steps {
                 checkout scm
@@ -53,33 +66,36 @@ pipeline {
         stage('Docker Image Creation') {
             steps {
                 withCredentials([usernamePassword(credentialsId: env.DOCKERHUB_CREDENTIALS, usernameVariable: 'DH_USER', passwordVariable: 'DH_PASS')]) {
+                    sh '''if [ "$DH_USER" != "$DOCKERHUB_USERNAME" ]; then
+  echo "The dockerhub-credentials login does not match DOCKERHUB_USERNAME" >&2
+  exit 1
+fi'''
                     sh 'echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin'
-                    sh 'docker build -f src/Services/Customer/Customer.API/Dockerfile -t "$DH_USER/distributed-bank-customer-api:${IMAGE_TAG}" src'
-                    sh 'docker build -f src/Services/Customer/Customer.GRPC/Dockerfile -t "$DH_USER/distributed-bank-customer-grpc:${IMAGE_TAG}" src'
-                    sh 'docker build -f src/Services/Account/Account.API/Dockerfile -t "$DH_USER/distributed-bank-account-api:${IMAGE_TAG}" src'
-                    sh 'docker build -f src/Services/Transaction/Transaction.API/Dockerfile -t "$DH_USER/distributed-bank-transaction-api:${IMAGE_TAG}" src'
-                    sh 'docker build -f src/ApiGateways/OcelotApiGateway/Dockerfile -t "$DH_USER/distributed-bank-gateway:${IMAGE_TAG}" src'
-                    sh 'docker build -f src/WebApps/WebStatus/Dockerfile -t "$DH_USER/distributed-bank-webstatus:${IMAGE_TAG}" src'
-                    sh 'docker push "$DH_USER/distributed-bank-customer-api:${IMAGE_TAG}"'
-                    sh 'docker push "$DH_USER/distributed-bank-customer-grpc:${IMAGE_TAG}"'
-                    sh 'docker push "$DH_USER/distributed-bank-account-api:${IMAGE_TAG}"'
-                    sh 'docker push "$DH_USER/distributed-bank-transaction-api:${IMAGE_TAG}"'
-                    sh 'docker push "$DH_USER/distributed-bank-gateway:${IMAGE_TAG}"'
-                    sh 'docker push "$DH_USER/distributed-bank-webstatus:${IMAGE_TAG}"'
+                    sh 'docker build -f src/Services/Customer/Customer.API/Dockerfile -t "$DOCKERHUB_USERNAME/distributed-bank-customer-api:${IMAGE_TAG}" src'
+                    sh 'docker build -f src/Services/Customer/Customer.GRPC/Dockerfile -t "$DOCKERHUB_USERNAME/distributed-bank-customer-grpc:${IMAGE_TAG}" src'
+                    sh 'docker build -f src/Services/Account/Account.API/Dockerfile -t "$DOCKERHUB_USERNAME/distributed-bank-account-api:${IMAGE_TAG}" src'
+                    sh 'docker build -f src/Services/Transaction/Transaction.API/Dockerfile -t "$DOCKERHUB_USERNAME/distributed-bank-transaction-api:${IMAGE_TAG}" src'
+                    sh 'docker build -f src/ApiGateways/OcelotApiGateway/Dockerfile -t "$DOCKERHUB_USERNAME/distributed-bank-gateway:${IMAGE_TAG}" src'
+                    sh 'docker build -f src/WebApps/WebStatus/Dockerfile -t "$DOCKERHUB_USERNAME/distributed-bank-webstatus:${IMAGE_TAG}" src'
+                    sh 'docker push "$DOCKERHUB_USERNAME/distributed-bank-customer-api:${IMAGE_TAG}"'
+                    sh 'docker push "$DOCKERHUB_USERNAME/distributed-bank-customer-grpc:${IMAGE_TAG}"'
+                    sh 'docker push "$DOCKERHUB_USERNAME/distributed-bank-account-api:${IMAGE_TAG}"'
+                    sh 'docker push "$DOCKERHUB_USERNAME/distributed-bank-transaction-api:${IMAGE_TAG}"'
+                    sh 'docker push "$DOCKERHUB_USERNAME/distributed-bank-gateway:${IMAGE_TAG}"'
+                    sh 'docker push "$DOCKERHUB_USERNAME/distributed-bank-webstatus:${IMAGE_TAG}"'
+                }
+            }
+            post {
+                always {
+                    sh 'docker logout || true'
                 }
             }
         }
 
         stage('Functional Testing') {
             steps {
-                sh 'docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml up -d'
-                sh '''for attempt in $(seq 1 30); do
-  if curl --fail --silent http://localhost:8001/hc >/dev/null && curl --fail --silent http://localhost:8002/hc >/dev/null && curl --fail --silent http://localhost:8000/hc >/dev/null; then
-    exit 0
-  fi
-  sleep 5
-done
-exit 1'''
+                // Tests the images built above: Compose reads DOCKERHUB_USERNAME and IMAGE_TAG. --wait fails on any unhealthy service.
+                sh 'docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml up -d --no-build --wait --wait-timeout 900'
                 sh 'python3 -m pip install --user -r functional-tests/requirements.txt'
                 sh '''mkdir -p TestResults/functional
 HEALTH_URLS="http://localhost:8002/hc,http://localhost:8001/hc,http://localhost:8000/hc" \\
@@ -104,12 +120,13 @@ pytest -v functional-tests --junitxml=TestResults/functional/selenium-results.xm
                     withCredentials([sshUserPrivateKey(credentialsId: env.MAC_SSH_CREDENTIALS, keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
                         withCredentials([usernamePassword(credentialsId: env.DB_SECRET_CREDENTIALS, usernameVariable: 'DB_USER', passwordVariable: 'DB_PASS')]) {
                             withCredentials([usernamePassword(credentialsId: env.RABBITMQ_SECRET_CREDENTIALS, usernameVariable: 'RABBIT_USER', passwordVariable: 'RABBIT_PASS')]) {
-                            withCredentials([string(credentialsId: env.GRAFANA_SECRET_CREDENTIALS, variable: 'GRAFANA_PASS')]) {
-                                sh '''set -e
+                                withCredentials([string(credentialsId: env.GRAFANA_SECRET_CREDENTIALS, variable: 'GRAFANA_PASS')]) {
+                                    sh '''set -e
 REMOTE="${MAC_MINIKUBE_USER}@${MAC_MINIKUBE_HOST}"
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$REMOTE" \\
-  "cd ${MAC_MINIKUBE_REPO} && kubectl create namespace distributed-bank --dry-run=client -o yaml | kubectl apply -f - && kubectl create namespace distributed-bank-monitoring --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank create secret generic distributed-bank-db --from-literal=postgres-user=${DB_USER} --from-literal=postgres-password=${DB_PASS} --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank create secret generic distributed-bank-rabbitmq --from-literal=username=${RABBIT_USER} --from-literal=password=${RABBIT_PASS} --from-literal=host-address=amqp://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672 --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank-monitoring create secret generic grafana-admin --from-literal=password=${GRAFANA_PASS} --dry-run=client -o yaml | kubectl apply -f - && kubectl apply -k kubernetes/ && for svc in customer-api customer-grpc account-api transaction-api ocelot-gateway webstatus; do kubectl -n distributed-bank set image deployment/$svc $svc=${DOCKERHUB_USERNAME}/distributed-bank-$svc:${IMAGE_TAG} 2>/dev/null || true; done && kubectl apply -k monitoring/"
+  "cd ${MAC_MINIKUBE_REPO} && kubectl create namespace distributed-bank --dry-run=client -o yaml | kubectl apply -f - && kubectl create namespace distributed-bank-monitoring --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank create secret generic distributed-bank-db --from-literal=postgres-user=${DB_USER} --from-literal=postgres-password=${DB_PASS} --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank create secret generic distributed-bank-rabbitmq --from-literal=username=${RABBIT_USER} --from-literal=password=${RABBIT_PASS} --from-literal=host-address=amqp://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672 --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank-monitoring create secret generic grafana-admin --from-literal=password=${GRAFANA_PASS} --dry-run=client -o yaml | kubectl apply -f - && DOCKERHUB_USERNAME=${DOCKERHUB_USERNAME} IMAGE_TAG=${IMAGE_TAG} ./scripts/deploy-kubernetes.sh && kubectl apply -k monitoring/"
 '''
+                                }
                             }
                         }
                     }
@@ -124,7 +141,7 @@ ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$REMOTE" \\
                         sh '''set -e
 REMOTE="${MAC_MINIKUBE_USER}@${MAC_MINIKUBE_HOST}"
 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$REMOTE" \\
-  "cd ${MAC_MINIKUBE_REPO} && kubectl get pods -n distributed-bank && kubectl rollout status deployment/account-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/customer-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/customer-grpc -n distributed-bank --timeout=300s && kubectl rollout status deployment/transaction-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/ocelot-gateway -n distributed-bank --timeout=300s"
+  "cd ${MAC_MINIKUBE_REPO} && kubectl get pods -n distributed-bank && kubectl rollout status deployment/account-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/customer-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/customer-grpc -n distributed-bank --timeout=300s && kubectl rollout status deployment/transaction-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/ocelot-gateway -n distributed-bank --timeout=300s && kubectl rollout status deployment/webstatus -n distributed-bank --timeout=300s"
 '''
                     }
                 }
