@@ -23,31 +23,31 @@ services:
     image: portainer/portainer-ce
 
   transaction.api:
-    image: ${DOCKER_REGISTRY-}transactionapi
+    image: ${DOCKERHUB_USERNAME:-distributed-bank}/distributed-bank-transaction-api:${IMAGE_TAG:-ready}
     build:
       context: .
       dockerfile: Services/Transaction/Transaction.API/Dockerfile
 
   account.api:
-    image: ${DOCKER_REGISTRY-}accountapi
+    image: ${DOCKERHUB_USERNAME:-distributed-bank}/distributed-bank-account-api:${IMAGE_TAG:-ready}
     build:
       context: .
       dockerfile: Services/Account/Account.API/Dockerfile
 
   customer.api:
-    image: ${DOCKER_REGISTRY-}customerapi
+    image: ${DOCKERHUB_USERNAME:-distributed-bank}/distributed-bank-customer-api:${IMAGE_TAG:-ready}
     build:
       context: .
       dockerfile: Services/Customer/Customer.API/Dockerfile
 
   customer.grpc:
-    image: ${DOCKER_REGISTRY-}customergrpc
+    image: ${DOCKERHUB_USERNAME:-distributed-bank}/distributed-bank-customer-grpc:${IMAGE_TAG:-ready}
     build:
       context: .
       dockerfile: Services/Customer/Customer.GRPC/Dockerfile
 
   ocelotapigateway:
-    image: ${DOCKER_REGISTRY-}ocelotapigateway
+    image: ${DOCKERHUB_USERNAME:-distributed-bank}/distributed-bank-gateway:${IMAGE_TAG:-ready}
     build:
       context: .
       dockerfile: ApiGateways/OcelotApiGateway/Dockerfile
@@ -59,7 +59,7 @@ services:
     image: docker.elastic.co/kibana/kibana:7.9.2
 
   webstatus:
-    image: ${DOCKER_REGISTRY-}webstatus
+    image: ${DOCKERHUB_USERNAME:-distributed-bank}/distributed-bank-webstatus:${IMAGE_TAG:-ready}
     build:
       context: .
       dockerfile: WebApps/WebStatus/Dockerfile
