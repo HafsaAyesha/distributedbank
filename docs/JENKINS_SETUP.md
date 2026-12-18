@@ -3,13 +3,27 @@
 ## EC2 Jenkins prerequisites
 
 - Java 17 or 21, Docker CLI and Docker daemon access.
-- .NET 8 SDK and Chrome/Chromedriver for Selenium.
-- Python 3 and Jenkins plugins: JUnit, HTML Publisher, SSH Agent, Pipeline.
+- The Jenkins service account must be able to use Docker: `sudo usermod -aG docker jenkins && sudo systemctl restart jenkins`.
+- Python 3, which converts TRX test results to JUnit XML.
+- Jenkins plugins: Pipeline, Git, Docker Pipeline, JUnit and Credentials Binding. The delivery stages also need HTML Publisher and SSH Agent.
+- Chrome/Chromedriver for Selenium (delivery stages only).
+- No .NET SDK: build and unit tests run in `mcr.microsoft.com/dotnet/sdk:8.0`.
 - Network access to Docker Hub and SSH/TCP access to the macOS Minikube host.
+
+## Jenkins job
+
+Create a **Pipeline** job:
+
+- Definition: *Pipeline script from SCM*, SCM: *Git*
+- Repository URL: `https://github.com/HafsaAyesha/distributedbank.git` (add credentials only if the repository is private)
+- Branch specifier: `*/main`
+- Script path: `Jenkinsfile`
+
+Leave `DOCKERHUB_USERNAME` empty to run only Code Fetch, Build Microservices and Unit Testing. These three stages need no credentials.
 
 ## Jenkins credentials
 
-Create these Jenkins credential IDs:
+The delivery stages need these. Create these Jenkins credential IDs:
 
 | Credential ID | Type | Purpose |
 |---|---|---|
@@ -32,7 +46,7 @@ kubectl get nodes
 
 Set Jenkins parameters:
 
-- `DOCKERHUB_USERNAME`: required. Must match the username in `dockerhub-credentials`; the build fails early otherwise.
+- `DOCKERHUB_USERNAME`: turns on the delivery stages. Must match the username in `dockerhub-credentials`; image creation fails otherwise.
 - `MAC_MINIKUBE_HOST`
 - `MAC_MINIKUBE_USER`
 - `MAC_MINIKUBE_REPO`
@@ -57,6 +71,9 @@ Jenkins' SSH user must run `kubectl` without sudo. Keep `~/.kube/config` private
 
 ## Pipeline stages
 
-The pipeline performs fetch, build, unit test, image build/push, Docker Compose functional testing, Kubernetes deployment, rollout verification, HPA/monitoring checks, and optional delayed cleanup.
+1. **Code Fetch** checks out the configured branch and prints repository, branch and commit.
+2. **Build Microservices** restores and builds `src/SampleBank.sln` (Release) in the .NET 8 SDK container.
+3. **Unit Testing** runs `Account.Tests` and `Customer.Tests` in the same image and publishes the results, also when tests fail.
+4. **Delivery** runs only when `DOCKERHUB_USERNAME` is set: image build/push, Docker Compose functional testing, Kubernetes deployment, rollout verification, HPA/monitoring checks, and optional delayed cleanup.
 
-Jenkins publishes `TestResults/**/*.trx`, Selenium JUnit XML, Selenium HTML, and failure screenshots.
+Jenkins archives the unit test TRX files and publishes their results, Selenium JUnit XML, Selenium HTML, and failure screenshots.

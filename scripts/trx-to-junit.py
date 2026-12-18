@@ -29,7 +29,9 @@ def convert(trx_path: Path, junit_path: Path) -> None:
         duration = result.attrib.get("duration", "")
         case = ET.SubElement(suite, "testcase", {"name": name, "classname": trx_path.stem, "time": duration_to_seconds(duration)})
 
-        if outcome != "Passed":
+        if outcome == "NotExecuted":
+            ET.SubElement(case, "skipped")
+        elif outcome != "Passed":
             failure = ET.SubElement(case, "failure", {"message": outcome, "type": outcome})
             failure.text = outcome
 
