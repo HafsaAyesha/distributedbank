@@ -33,8 +33,18 @@ fi
 kubectl apply -f - <<<"$manifests"
 
 # Re-applying an unchanged "latest" reference does not start a rollout, so force one.
+# Restart and wait for each service before starting the next to reduce CPU pressure.
 if [[ "$IMAGE_TAG" == "latest" ]]; then
-  kubectl -n "$NAMESPACE" rollout restart \
-    deployment/customer-api deployment/customer-grpc deployment/account-api \
-    deployment/transaction-api deployment/ocelot-gateway deployment/webstatus
+  for deployment in \
+    customer-api \
+    customer-grpc \
+    account-api \
+    transaction-api \
+    ocelot-gateway \
+    webstatus
+  do
+    echo "Restarting $deployment..."
+    kubectl -n "$NAMESPACE" rollout restart "deployment/$deployment"
+    kubectl -n "$NAMESPACE" rollout status "deployment/$deployment" --timeout=300s
+  done
 fi
