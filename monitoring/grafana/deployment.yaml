@@ -42,7 +42,7 @@ spec:
           mountPath: /var/lib/grafana
         resources:
           requests:
-            cpu: 50m
+            cpu: 25m
             memory: 96Mi
           limits:
             cpu: 300m
