@@ -9,14 +9,11 @@ pipeline {
     parameters {
         string(name: 'DOCKERHUB_USERNAME', defaultValue: '', description: 'Docker Hub username; must match the dockerhub-credentials login. Leave empty to run only Code Fetch, Build and Unit Testing')
         string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Tag used for build, push, Compose tests and Kubernetes. Prefer a unique tag per release')
-        string(name: 'MAC_MINIKUBE_HOST', defaultValue: '', description: 'SSH-reachable macOS Minikube host')
-        string(name: 'MAC_MINIKUBE_USER', defaultValue: '', description: 'macOS SSH username')
-        string(name: 'MAC_MINIKUBE_REPO', defaultValue: '/Users/you/distibutedbank', description: 'Repository path on macOS')
         booleanParam(name: 'AUTO_CLEANUP', defaultValue: false, description: 'Run delayed cleanup after deployment')
         string(name: 'CLEANUP_DELAY_SECONDS', defaultValue: '3600', description: 'Delay before optional cleanup')
-        string(name: 'KUBERNETES_BASE_URL', defaultValue: '', description: 'Private Jenkins-reachable Ocelot gateway URL')
-        string(name: 'KUBERNETES_WEBSTATUS_URL', defaultValue: '', description: 'Private Jenkins-reachable WebStatus URL')
-        string(name: 'KUBERNETES_HEALTH_URLS', defaultValue: '', description: 'Comma-separated Jenkins-reachable direct service /hc URLs')
+        string(name: 'KUBERNETES_BASE_URL', defaultValue: 'http://localhost:8010', description: 'Private Jenkins-reachable Ocelot gateway URL')
+        string(name: 'KUBERNETES_WEBSTATUS_URL', defaultValue: 'http://localhost:8007', description: 'Private Jenkins-reachable WebStatus URL')
+        string(name: 'KUBERNETES_HEALTH_URLS', defaultValue: 'http://localhost:8002/hc,http://localhost:8001/hc,http://localhost:8000/hc', description: 'Comma-separated Jenkins-reachable direct service /hc URLs')
     }
 
     environment {
@@ -29,12 +26,9 @@ pipeline {
         DOTNET_NOLOGO = '1'
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         DOCKERHUB_CREDENTIALS = 'dockerhub-credentials'
-        MAC_SSH_CREDENTIALS = 'mac-minikube-ssh-key'
-        DB_SECRET_CREDENTIALS = 'distributed-bank-db-secret'
-        RABBITMQ_SECRET_CREDENTIALS = 'distributed-bank-rabbitmq-secret'
-        GRAFANA_SECRET_CREDENTIALS = 'grafana-admin-secret'
         BASE_URL = 'http://localhost:8010'
         WEBSTATUS_URL = 'http://localhost:8007'
+        SELENIUM_REMOTE_URL = 'http://localhost:4444/wd/hub'
     }
 
     stages {
@@ -168,10 +162,10 @@ fi'''
                     steps {
                         // Tests the images built above: Compose reads DOCKERHUB_USERNAME and IMAGE_TAG. --wait fails on any unhealthy service.
                         sh 'docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml up -d --no-build --wait --wait-timeout 900'
-                        sh 'python3 -m pip install --user -r functional-tests/requirements.txt'
+                        sh '/var/lib/jenkins/venvs/distributedbank/bin/python -m pip install -r functional-tests/requirements.txt'
                         sh '''mkdir -p TestResults/functional
 HEALTH_URLS="http://localhost:8002/hc,http://localhost:8001/hc,http://localhost:8000/hc" \\
-pytest -v functional-tests --junitxml=TestResults/functional/selenium-results.xml \\
+/var/lib/jenkins/venvs/distributedbank/bin/python -m pytest -v functional-tests --junitxml=TestResults/functional/selenium-results.xml \\
 --html=TestResults/functional/selenium-report.html --self-contained-html'''
                     }
                     post {
@@ -188,51 +182,108 @@ pytest -v functional-tests --junitxml=TestResults/functional/selenium-results.xm
 
                 stage('Kubernetes Deployment') {
                     steps {
-                        script {
-                            withCredentials([sshUserPrivateKey(credentialsId: env.MAC_SSH_CREDENTIALS, keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
-                                withCredentials([usernamePassword(credentialsId: env.DB_SECRET_CREDENTIALS, usernameVariable: 'DB_USER', passwordVariable: 'DB_PASS')]) {
-                                    withCredentials([usernamePassword(credentialsId: env.RABBITMQ_SECRET_CREDENTIALS, usernameVariable: 'RABBIT_USER', passwordVariable: 'RABBIT_PASS')]) {
-                                        withCredentials([string(credentialsId: env.GRAFANA_SECRET_CREDENTIALS, variable: 'GRAFANA_PASS')]) {
-                                            sh '''set -e
-REMOTE="${MAC_MINIKUBE_USER}@${MAC_MINIKUBE_HOST}"
-ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$REMOTE" \\
-  "cd ${MAC_MINIKUBE_REPO} && kubectl create namespace distributed-bank --dry-run=client -o yaml | kubectl apply -f - && kubectl create namespace distributed-bank-monitoring --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank create secret generic distributed-bank-db --from-literal=postgres-user=${DB_USER} --from-literal=postgres-password=${DB_PASS} --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank create secret generic distributed-bank-rabbitmq --from-literal=username=${RABBIT_USER} --from-literal=password=${RABBIT_PASS} --from-literal=host-address=amqp://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672 --dry-run=client -o yaml | kubectl apply -f - && kubectl -n distributed-bank-monitoring create secret generic grafana-admin --from-literal=password=${GRAFANA_PASS} --dry-run=client -o yaml | kubectl apply -f - && DOCKERHUB_USERNAME=${DOCKERHUB_USERNAME} IMAGE_TAG=${IMAGE_TAG} ./scripts/deploy-kubernetes.sh && kubectl apply -k monitoring/"
+                        sh '''set -euo pipefail
+
+kubectl get secret distributed-bank-db -n distributed-bank
+kubectl get secret distributed-bank-rabbitmq -n distributed-bank
+kubectl get secret grafana-admin -n distributed-bank-monitoring
+
+DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME}" IMAGE_TAG="${IMAGE_TAG}" ./scripts/deploy-kubernetes.sh
+
+kubectl apply -k monitoring/
 '''
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
                 stage('Deployment Verification') {
                     steps {
-                        script {
-                            withCredentials([sshUserPrivateKey(credentialsId: env.MAC_SSH_CREDENTIALS, keyFileVariable: 'SSH_KEY')]) {
-                                sh '''set -e
-REMOTE="${MAC_MINIKUBE_USER}@${MAC_MINIKUBE_HOST}"
-ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$REMOTE" \\
-  "cd ${MAC_MINIKUBE_REPO} && kubectl get pods -n distributed-bank && kubectl rollout status deployment/account-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/customer-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/customer-grpc -n distributed-bank --timeout=300s && kubectl rollout status deployment/transaction-api -n distributed-bank --timeout=300s && kubectl rollout status deployment/ocelot-gateway -n distributed-bank --timeout=300s && kubectl rollout status deployment/webstatus -n distributed-bank --timeout=300s"
+                        sh '''set -e
+kubectl get pods -n distributed-bank
+kubectl rollout status deployment/account-api -n distributed-bank --timeout=300s
+kubectl rollout status deployment/customer-api -n distributed-bank --timeout=300s
+kubectl rollout status deployment/customer-grpc -n distributed-bank --timeout=300s
+kubectl rollout status deployment/transaction-api -n distributed-bank --timeout=300s
+kubectl rollout status deployment/ocelot-gateway -n distributed-bank --timeout=300s
+kubectl rollout status deployment/webstatus -n distributed-bank --timeout=300s
 '''
-                            }
-                        }
                     }
                 }
 
                 stage('Functional Testing Against Kubernetes') {
-                    when { expression { return params.KUBERNETES_BASE_URL?.trim() && params.KUBERNETES_WEBSTATUS_URL?.trim() && params.KUBERNETES_HEALTH_URLS?.trim() } }
+                    when {
+                        expression {
+                            return params.KUBERNETES_BASE_URL?.trim() &&
+                                   params.KUBERNETES_WEBSTATUS_URL?.trim() &&
+                                   params.KUBERNETES_HEALTH_URLS?.trim()
+                        }
+                    }
                     steps {
-                        sh 'python3 -m pip install --user -r functional-tests/requirements.txt'
-                        sh '''mkdir -p TestResults/kubernetes-functional
-BASE_URL="${KUBERNETES_BASE_URL}" WEBSTATUS_URL="${KUBERNETES_WEBSTATUS_URL}" \
+                        sh '/var/lib/jenkins/venvs/distributedbank/bin/python -m pip install -r functional-tests/requirements.txt'
+                        sh '''#!/bin/bash
+set -euo pipefail
+
+mkdir -p .jenkins-port-forward-logs
+pids=""
+
+cleanup_forwards() {
+    for pid in $pids; do
+        kill "$pid" 2>/dev/null || true
+    done
+}
+trap cleanup_forwards EXIT
+
+start_forward() {
+    name="$1"
+    service="$2"
+    port="$3"
+
+    kubectl port-forward --address 127.0.0.1 \
+      -n distributed-bank "service/$service" "$port:8080" \
+      > ".jenkins-port-forward-logs/$name.log" 2>&1 &
+    pids="$pids $!"
+}
+
+start_forward gateway ocelot-gateway 8010
+start_forward webstatus webstatus 8007
+start_forward account account-api 8002
+start_forward customer customer-api 8001
+start_forward transaction transaction-api 8000
+
+wait_http() {
+    url="$1"
+    for attempt in $(seq 1 30); do
+        if curl -fsS "$url" >/dev/null; then
+            echo "Available: $url"
+            return 0
+        fi
+        sleep 2
+    done
+
+    echo "Service did not become available: $url" >&2
+    return 1
+}
+
+wait_http "${KUBERNETES_BASE_URL}/Transactions"
+wait_http "${KUBERNETES_WEBSTATUS_URL}/healthchecks-ui"
+
+IFS=',' read -ra HEALTH_ENDPOINTS <<< "${KUBERNETES_HEALTH_URLS}"
+for endpoint in "${HEALTH_ENDPOINTS[@]}"; do
+    wait_http "$endpoint"
+done
+
+mkdir -p TestResults/kubernetes-functional
+BASE_URL="${KUBERNETES_BASE_URL}" \
+WEBSTATUS_URL="${KUBERNETES_WEBSTATUS_URL}" \
 HEALTH_URLS="${KUBERNETES_HEALTH_URLS}" \
-pytest -v functional-tests --junitxml=TestResults/kubernetes-functional/selenium-results.xml \
---html=TestResults/kubernetes-functional/selenium-report.html --self-contained-html'''
+/var/lib/jenkins/venvs/distributedbank/bin/python -m pytest -v functional-tests \
+--junitxml=TestResults/kubernetes-functional/selenium-results.xml \
+--html=TestResults/kubernetes-functional/selenium-report.html \
+--self-contained-html
+'''
                     }
                     post {
                         always {
-                            junit allowEmptyResults: false, testResults: 'TestResults/kubernetes-functional/selenium-results.xml'
+                            junit allowEmptyResults: true, testResults: 'TestResults/kubernetes-functional/selenium-results.xml'
                             publishHTML(target: [allowMissing: true, alwaysLinkToLastBuild: true, keepAll: true,
                                 reportDir: 'TestResults/kubernetes-functional', reportFiles: 'selenium-report.html',
                                 reportName: 'Kubernetes Selenium Functional Report'])
@@ -243,32 +294,91 @@ pytest -v functional-tests --junitxml=TestResults/kubernetes-functional/selenium
 
                 stage('HPA Verification') {
                     steps {
-                        script {
-                            withCredentials([sshUserPrivateKey(credentialsId: env.MAC_SSH_CREDENTIALS, keyFileVariable: 'SSH_KEY')]) {
-                                sh '''ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "${MAC_MINIKUBE_USER}@${MAC_MINIKUBE_HOST}" "kubectl get hpa account-api-hpa -n distributed-bank && kubectl get deployment account-api -n distributed-bank"'''
-                            }
-                        }
+                        sh '''set -e
+kubectl get hpa account-api-hpa -n distributed-bank
+kubectl get deployment account-api -n distributed-bank
+'''
                     }
                 }
 
                 stage('Prometheus Grafana Monitoring') {
                     steps {
-                        script {
-                            echo 'Monitoring manifests are applied in the Kubernetes Deployment stage.'
-                        }
+                        sh '''#!/bin/bash
+set -euo pipefail
+
+MONITORING_NS="distributed-bank-monitoring"
+
+echo "===== CHECK MONITORING DEPLOYMENTS ====="
+kubectl rollout status deployment/prometheus -n "$MONITORING_NS" --timeout=120s
+kubectl rollout status deployment/grafana -n "$MONITORING_NS" --timeout=120s
+kubectl rollout status deployment/kube-state-metrics -n "$MONITORING_NS" --timeout=120s
+
+echo "===== CHECK DASHBOARD CONFIGURATION ====="
+kubectl get configmap grafana-dashboards -n "$MONITORING_NS" -o json |
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert "Distributed Bank Infrastructure" in d["data"]["distributed-bank.json"]; print("Grafana dashboard configuration exists.")'
+
+echo "===== START MONITORING PORT FORWARDS ====="
+kubectl port-forward -n "$MONITORING_NS" service/prometheus 19090:9090 >/tmp/jenkins-prometheus.log 2>&1 &
+PROM_PID=$!
+kubectl port-forward -n "$MONITORING_NS" service/grafana 13000:3000 >/tmp/jenkins-grafana.log 2>&1 &
+GRAF_PID=$!
+
+cleanup_forwards() {
+    kill "$PROM_PID" "$GRAF_PID" 2>/dev/null || true
+}
+trap cleanup_forwards EXIT
+
+echo "===== WAIT FOR MONITORING SERVICES ====="
+READY=false
+for i in $(seq 1 30); do
+    if curl -fsS http://127.0.0.1:19090/-/ready >/dev/null &&
+       curl -fsS http://127.0.0.1:13000/api/health >/dev/null; then
+        READY=true
+        break
+    fi
+    sleep 2
+done
+
+if [ "$READY" != "true" ]; then
+    echo "Prometheus or Grafana did not become ready."
+    cat /tmp/jenkins-prometheus.log || true
+    cat /tmp/jenkins-grafana.log || true
+    exit 1
+fi
+
+check_metric() {
+    local query="$1"
+    local description="$2"
+    echo "Checking: $description"
+    curl -fsSG http://127.0.0.1:19090/api/v1/query \
+        --data-urlencode "query=${query}" |
+        python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="success"; assert len(d["data"]["result"])>0, "No metric data returned"; print("Metric available:",len(d["data"]["result"]),"result(s)")'
+}
+
+echo "===== VERIFY PROMETHEUS METRICS ====="
+check_metric 'container_cpu_usage_seconds_total{namespace="distributed-bank",container!=""}' "Application container CPU"
+check_metric 'container_memory_working_set_bytes{namespace="distributed-bank",container!=""}' "Application container memory"
+check_metric 'kube_pod_container_status_restarts_total{namespace="distributed-bank"}' "Container restart counts"
+check_metric 'kube_pod_status_ready{namespace="distributed-bank",condition="true"}' "Kubernetes pod readiness"
+
+echo "===== VERIFY GRAFANA HEALTH ====="
+curl -fsS http://127.0.0.1:13000/api/health
+echo
+echo "Prometheus and Grafana monitoring verification PASSED."
+'''
                     }
                 }
 
                 stage('Cleanup') {
                     when { expression { return params.AUTO_CLEANUP } }
                     steps {
-                        script {
-                            withCredentials([sshUserPrivateKey(credentialsId: env.MAC_SSH_CREDENTIALS, keyFileVariable: 'SSH_KEY')]) {
-                                sh '''ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "${MAC_MINIKUBE_USER}@${MAC_MINIKUBE_HOST}" "cd ${MAC_MINIKUBE_REPO} && DELAY_SECONDS=${CLEANUP_DELAY_SECONDS} ./scripts/cleanup-kubernetes.sh"'''
-                            }
-                        }
+                        sh '''set -e
+DELAY_SECONDS="${CLEANUP_DELAY_SECONDS}" ./scripts/cleanup-kubernetes.sh
+'''
                     }
                 }
+
+
             }
         }
     }

@@ -32,7 +32,11 @@ def driver(request):
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
 
-    browser = webdriver.Chrome(options=options)
+    remote_url = os.getenv("SELENIUM_REMOTE_URL")
+    if remote_url:
+        browser = webdriver.Remote(command_executor=remote_url, options=options)
+    else:
+        browser = webdriver.Chrome(options=options)
     browser.set_page_load_timeout(30)
 
     yield browser
